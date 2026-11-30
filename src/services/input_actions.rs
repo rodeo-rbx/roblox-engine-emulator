@@ -36,6 +36,14 @@
 //!   binding it holds. A key held when its context is enabled does not press; a binding whose keys change while it
 //!   holds its action releases it. The UserInputService events of the input come first (the host fires them before it
 //!   calls [`deliver`]).
+//! - A GuiButton's press ([`deliver_button`], measured in Studio 0.748 with mouse presses sent by
+//!   UserInputService:CreateVirtualInput): a Bool action bound by an InputBinding whose UIButton is the button reads true
+//!   from the press (MouseButton1Down, then Pressed and StateChanged(true), then UserInputService.InputBegan) to the press's
+//!   end, wherever it ends: pressed on the button and moved off it, it stays true and is released at the release (Released and
+//!   StateChanged(false) before the button's MouseButton1Click, MouseButton1Up and Activated). A press that starts elsewhere
+//!   and moves onto the button presses nothing (the button still activates). A Direction1D action bound to a UIButton stays
+//!   0; a disabled context or action, or a Scriptable binding, takes nothing. Contexts, priorities and Sink are a key's (not
+//!   measured for a button).
 //! - The mouse wheel ([`deliver_wheel`], measured with VirtualInputManager:SendMouseWheelEvent at identity 8, two sessions): a
 //!   Direction1D action bound to KeyCode.MouseWheel reads 60 x Scale x the frame's notches (forward positive: one notch 60, two
 //!   back in a frame -120, Scale 2 gives 120, Scale -0.5 gives -30), StateChanged alone, and goes back to 60 x Scale x 0 (-0
@@ -152,6 +160,8 @@ struct Names {
     priority: NameId,
     sink: NameId,
     key_code: NameId,
+    /// InputBinding.UIButton: the GuiButton whose press presses the binding's Bool action ([`deliver_button`])
+    ui_button: Option<NameId>,
     modifiers: [NameId; 2],
     /// Up, Down, Left, Right, Forward, Backward
     directions: [NameId; 6],
@@ -168,11 +178,13 @@ struct Names {
     mouse_wheel: Option<EnumItemId>,
 }
 
-/// A binding's device input holding its action: the keys it holds (its KeyCode, or its composite's directions held).
+/// A binding's device input holding its action: the keys it holds (its KeyCode, or its composite's directions held), or the
+/// press of the GuiButton that is its UIButton (`button`: released when that press ends, wherever, not by a key).
 struct Hold {
     action: InstanceId,
     binding: InstanceId,
     keys: Vec<EnumItemId>,
+    button: Option<InstanceId>,
 }
 
 #[derive(Default)]
@@ -217,6 +229,7 @@ fn names(engine: &Engine) -> Option<Rc<Names>> {
                 priority: n("Priority")?,
                 sink: n("Sink")?,
                 key_code: n("KeyCode")?,
+                ui_button: n("UIButton"),
                 modifiers: [n("PrimaryModifier")?, n("SecondaryModifier")?],
                 directions: [n("Up")?, n("Down")?, n("Left")?, n("Right")?, n("Forward")?, n("Backward")?],
                 scale: n("Scale")?,
@@ -429,11 +442,14 @@ pub fn install(engine: &Rc<Engine>, behaviors: &mut Behaviors) {
         }
         moved(state, &move_input, &move_names, id, new_parent);
     }));
-    let watched = [
+    let mut watched = vec![
         n.enabled, n.priority, n.kind, n.key_code,
         n.modifiers[0], n.modifiers[1],
         n.directions[0], n.directions[1], n.directions[2], n.directions[3], n.directions[4], n.directions[5],
     ];
+    if let Some(ui_button) = n.ui_button {
+        watched.push(ui_button);
+    }
     let (change_input, change_names) = (input.clone(), n);
     hooks.add_property_hook_for(&watched, Box::new(move |state, id, name| {
         let Some(class) = class_of(state, id) else { return };
@@ -520,7 +536,7 @@ fn changed(state: &mut State, input: &InputActions, names: &Names, id: InstanceI
                 core::fire_event(state, id, names.state_changed, vec![kind.default_state().value()]);
             }
         }
-    } else if class == names.binding && (name == names.key_code || name == names.kind || names.modifiers.contains(&name) || names.directions.contains(&name)) {
+    } else if class == names.binding && (name == names.key_code || name == names.kind || Some(name) == names.ui_button || names.modifiers.contains(&name) || names.directions.contains(&name)) {
         let held: Vec<InstanceId> = input.holds.borrow().iter().filter(|hold| hold.binding == id).map(|hold| hold.action).collect();
         for action in held {
             reset(state, input, names, action);
@@ -557,6 +573,66 @@ pub fn deliver(engine: &Engine, key: EnumItemId, down: bool) {
     } else if !input.holds.borrow().is_empty() {
         let mut state = engine.state.borrow_mut();
         release(&mut state, input, &names, key);
+    }
+}
+
+/// A GuiButton (`button`) took a press, a left mouse button or a finger coming down on it (`down`), or that press ended,
+/// wherever it ended (`down` false): the Bool actions bound to the button by an InputBinding's UIButton take it (the
+/// module's comment). A host calls it with no engine borrow held, as the button gets MouseButton1Down (before
+/// UserInputService.InputBegan) and as its press ends (before the button's MouseButton1Click, MouseButton1Up and
+/// Activated).
+pub fn deliver_button(engine: &Engine, button: InstanceId, down: bool) {
+    let Some(names) = names(engine) else { return };
+    let Some(ui_button) = names.ui_button else { return };
+    let input = extension(engine);
+    let mut state = engine.state.borrow_mut();
+    if !down {
+        let held: Vec<InstanceId> = input.holds.borrow().iter().filter(|hold| hold.button == Some(button)).map(|hold| hold.action).collect();
+        input.holds.borrow_mut().retain(|hold| hold.button != Some(button));
+        for action in held {
+            if state.dom.get(action).is_some() && kind_of(&state, &names, action) == Kind::Bool {
+                set_state(&mut state, input, &names, action, Kind::Bool, ActionState::Bool(false));
+            }
+        }
+        return;
+    }
+    let groups = reachable(&state, input, &names);
+    let mut level: Option<f32> = None;
+    let mut sunk = false;
+    for (context, actions) in groups {
+        let priority = context.map_or(1000.0, |c| number(&state, c, names.priority, 1000.0));
+        if level != Some(priority) {
+            if sunk {
+                break;
+            }
+            level = Some(priority);
+        }
+        if context.is_some_and(|c| !flag(&state, c, names.enabled)) {
+            continue;
+        }
+        let sinks = context.is_some_and(|c| state.dom.boolean(c, names.sink).unwrap_or(false));
+        for action in actions {
+            // (only a Bool takes it: a Direction1D bound to a UIButton stays 0, measured)
+            if !flag(&state, action, names.enabled) || kind_of(&state, &names, action) != Kind::Bool {
+                continue;
+            }
+            let bindings: Vec<InstanceId> = state.dom.children_of(action).iter().copied().filter(|&b| class_of(&state, b) == Some(names.binding)).collect();
+            for binding in bindings {
+                let bound = matches!(state.dom.raw_get(binding, ui_button), Some(Value::Instance(target)) if *target == button);
+                if !bound || key(&state, binding, names.kind) == Some(names.scriptable) {
+                    continue;
+                }
+                {
+                    let mut holds = input.holds.borrow_mut();
+                    holds.retain(|hold| hold.binding != binding);
+                    holds.push(Hold { action, binding, keys: Vec::new(), button: Some(button) });
+                }
+                set_state(&mut state, input, &names, action, Kind::Bool, ActionState::Bool(true));
+                if sinks {
+                    sunk = true;
+                }
+            }
+        }
     }
 }
 
@@ -759,7 +835,7 @@ fn press(state: &mut State, input: &InputActions, names: &Names, pressed: EnumIt
                             Some(value) if code == pressed && modifiers_down => {
                                 let mut holds = input.holds.borrow_mut();
                                 holds.retain(|hold| hold.binding != binding);
-                                holds.push(Hold { action, binding, keys: vec![pressed] });
+                                holds.push(Hold { action, binding, keys: vec![pressed], button: None });
                                 drop(holds);
                                 set_state(state, input, names, action, kind, value);
                                 true
@@ -782,7 +858,7 @@ fn press(state: &mut State, input: &InputActions, names: &Names, pressed: EnumIt
                                         hold.keys.clone()
                                     }
                                     None => {
-                                        holds.push(Hold { action, binding, keys: vec![pressed] });
+                                        holds.push(Hold { action, binding, keys: vec![pressed], button: None });
                                         vec![pressed]
                                     }
                                 }
@@ -803,7 +879,9 @@ fn press(state: &mut State, input: &InputActions, names: &Names, pressed: EnumIt
 }
 
 fn release(state: &mut State, input: &InputActions, names: &Names, released: EnumItemId) {
-    let holds: Vec<(InstanceId, InstanceId, Vec<EnumItemId>)> = input.holds.borrow().iter().map(|hold| (hold.action, hold.binding, hold.keys.clone())).collect();
+    // (a button's press is released by its own end: deliver_button)
+    let holds: Vec<(InstanceId, InstanceId, Vec<EnumItemId>)> =
+        input.holds.borrow().iter().filter(|hold| hold.button.is_none()).map(|hold| (hold.action, hold.binding, hold.keys.clone())).collect();
     for (action, binding, keys) in holds {
         if state.dom.get(action).is_none() || state.dom.get(binding).is_none() {
             continue;
