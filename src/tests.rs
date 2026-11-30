@@ -19019,3 +19019,72 @@ fn getclass_costs_what_a_client_spends_finding_and_answering() {
     );
 }
 
+
+/// A host's GuiButton press reaches the Bool actions bound to the button by an InputBinding's UIButton
+/// (services::input_actions::deliver_button), as Studio 0.748 delivers a mouse press (measured with
+/// UserInputService:CreateVirtualInput in a playing client): pressed from
+/// the press to its end, whatever the pointer did between; a Direction1D bound to a UIButton stays 0; a disabled context
+/// and a Scriptable binding take nothing; a binding whose UIButton changes while it holds releases its action, and the
+/// press's end then releases nothing more.
+#[test]
+fn a_button_press_reaches_its_ui_button_bindings() {
+    let (lua, engine) = start();
+    run(&lua, &engine, r#"
+        local RS = game:GetService("ReplicatedStorage")
+        local Log = {}
+        shared.Log = Log
+        local Buttons = Instance.new("Folder")
+        Buttons.Name = "Buttons"
+        Buttons.Parent = RS
+        local function button(name)
+            local b = Instance.new("TextButton")
+            b.Name = name
+            b.Parent = Buttons
+            return b
+        end
+        local function make(label, b, kind)
+            local context = Instance.new("InputContext")
+            local action = Instance.new("InputAction")
+            if kind then action.Type = kind end
+            action.Parent = context
+            local binding = Instance.new("InputBinding")
+            binding.UIButton = b
+            binding.Parent = action
+            context.Parent = RS
+            action.Pressed:Connect(function() table.insert(Log, `{label}+`) end)
+            action.Released:Connect(function() table.insert(Log, `{label}-`) end)
+            action.StateChanged:Connect(function(value) if typeof(value) ~= "boolean" then table.insert(Log, `{label}={value}`) end end)
+            shared[label] = { action = action, binding = binding, context = context }
+        end
+        make("hold", button("Hold"))
+        make("dir", button("Dir"), Enum.InputActionType.Direction1D)
+        make("off", button("Off"))
+        shared.off.context.Enabled = false
+        make("scripted", button("Scripted"))
+        shared.scripted.binding.Type = Enum.InputBindingType.Scriptable
+    "#);
+    let button = |name: &[u8]| {
+        let state = engine.state.borrow();
+        let storage = state.dom.find_child(engine.world().game, b"ReplicatedStorage").unwrap();
+        let folder = state.dom.find_child(storage, b"Buttons").unwrap();
+        state.dom.find_child(folder, name).unwrap()
+    };
+    use crate::services::input_actions::deliver_button;
+    let hold = button(b"Hold");
+    deliver_button(&engine, hold, true);
+    run(&lua, &engine, r#"assert(shared.hold.action:GetState() == true, "pressed while the press lasts")"#);
+    deliver_button(&engine, hold, false);
+    run(&lua, &engine, r#"assert(shared.hold.action:GetState() == false, "released at its end")"#);
+    for name in [&b"Dir"[..], b"Off", b"Scripted"] {
+        let other = button(name);
+        deliver_button(&engine, other, true);
+        run(&lua, &engine, r#"assert(shared.dir.action:GetState() == 0 and shared.off.action:GetState() == false and shared.scripted.action:GetState() == false, "taken by none of them")"#);
+        deliver_button(&engine, other, false);
+    }
+    deliver_button(&engine, hold, true);
+    run(&lua, &engine, r#"shared.hold.binding.UIButton = nil"#);
+    run(&lua, &engine, r#"assert(shared.hold.action:GetState() == false, "a binding whose UIButton changed releases")"#);
+    deliver_button(&engine, hold, false);
+    let output = run(&lua, &engine, r#"print("log", table.concat(shared.Log, ","))"#);
+    assert!(output.iter().any(|line| line == "print: log hold+,hold-,hold+,hold-"), "{output:?}");
+}
