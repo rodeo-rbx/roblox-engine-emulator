@@ -516,10 +516,16 @@ fn load_track(engine: &Rc<Engine>, shared: &Shared, names: &Names, animator: Ins
     if uri.is_empty() {
         return Err(Flow::Error(ScriptError::plain(crate::content_id::EMPTY_FOR_LOAD)));
     }
-    if !source::is_registered(engine, &uri) {
+    // An Animator outside the DataModel reads no id: one no client can read ("SoundId", "4848") gives it a track of no length
+    // that plays, with no warning, and still plays once the Animator is moved in; inside the DataModel (under any service) the
+    // same id raises (measured, Studio 0.748, a playing client and a server alike, 2026-12-01: an Animator with no parent, or
+    // under a Humanoid or an AnimationController in a parentless model or one taken out of the Workspace)
+    let unread_outside = !source::is_registered(engine, &uri) && crate::content_id::animation(&uri).is_err() && !crate::services::in_data_model(&engine.state.borrow(), animator);
+    if !unread_outside && !source::is_registered(engine, &uri) {
         crate::content_id::animation(&uri).map_err(|problem| Flow::Error(ScriptError::plain(problem)))?;
     }
     let clip = match source::resolve(engine, &uri) {
+        _ if unread_outside => None,
         Ok(clip) => clip,
         Err(error) => {
             if source::first_failure(engine, &uri) {
