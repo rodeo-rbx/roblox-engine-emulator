@@ -2364,3 +2364,26 @@ fn changing_avatar_joint_upgrade_at_runtime_switches_rigs_immediately() {
     assert_eq!(missing_assets.len(), 1, "asset warning only when non-empty: {lines:?}");
     assert!(missing_assets[0].contains("Head, HatAccessory"), "{missing_assets:?}");
 }
+
+/// HttpService:GetSecret in a run, which has no secrets, raises as in a place with none set: "Can't find secret with given key" for
+/// any key (the empty one, a number's text), "Argument 1 missing or nil" for none (measured, Studio 0.748, a playing server and
+/// client and the edit DataModel alike), and is no member the run reports as not emulated
+#[test]
+fn a_secret_read_raises_as_in_a_place_with_no_secrets() {
+    let script = r#"
+        local Http = game:GetService("HttpService")
+        for _, key in { "growagame", "", 5 } do
+            print(select(2, pcall(Http.GetSecret, Http, key)))
+        end
+        print(select(2, pcall(Http.GetSecret, Http)))
+        print(select(2, pcall(Http.GetSecret, Http, nil)))
+    "#;
+    let missing = "print: Can't find secret with given key";
+    let none = "print: Argument 1 missing or nil";
+    for run_context in [RunContext::Server, RunContext::Client, RunContext::Edit] {
+        let lines = run(run_context, script, 0.1);
+        let printed: Vec<&str> = lines.iter().map(String::as_str).filter(|line| line.starts_with("print: ")).collect();
+        assert_eq!(printed, [missing, missing, missing, none, none], "{run_context:?}: {lines:?}");
+        assert!(!lines.iter().any(|line| line.contains("GetSecret is not emulated")), "{run_context:?}: {lines:?}");
+    }
+}
