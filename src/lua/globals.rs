@@ -1234,6 +1234,8 @@ pub fn set_identity(state: &mut crate::State, reflection: &crate::Reflection, pl
 /// Engine.JoinLocalPlayer: a joining player takes these from StarterPlayer (after the project,
 /// which may set them, is mounted), and its team.
 pub fn join_local_player(engine: &Rc<Engine>) {
+    // (the audio listener a playing client makes for SoundService.DefaultListenerLocation)
+    services::listener::make(engine);
     let Some(player) = engine.world().local_player else { return };
     let game = engine.world().game;
     let Ok(starter) = services::get_service(engine, game, "StarterPlayer") else { return };

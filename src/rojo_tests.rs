@@ -668,3 +668,39 @@ fn a_rojo_property_rbx_binary_cannot_write_is_left_out() {
     let lines: Vec<String> = lines.iter().map(|line| line.replace(&*root.to_string_lossy(), "<root>")).collect();
     assert_eq!(lines, ["print: decals 0.5 0.25 Model"], "{lines:#?}");
 }
+
+/// A place that listens through the camera (`SoundService.DefaultListenerLocation` Camera) gives a playing client an
+/// AudioListener under its camera, wired to SoundService's AudioDeviceOutput, as Studio 0.748's client makes them
+/// (services/listener.rs); a place left at Default gives it none. A game script may not read the property.
+#[test]
+fn a_place_listening_through_the_camera_gives_its_client_a_listener() {
+    for (location, wanted) in [("Camera", "client print: listener Wire SoundService.AudioDeviceOutput"), ("Default", "client print: no listener")] {
+        let root = scratch("listener");
+        let project = format!(
+            r#"{{"name": "Listen", "tree": {{"$className": "DataModel",
+                "SoundService": {{"$properties": {{"DefaultListenerLocation": "{location}"}}}},
+                "StarterPlayer": {{"StarterPlayerScripts": {{"Client": {{"$path": "src/client"}}}}}}}}}}"#
+        );
+        write(
+            &root,
+            &[
+                ("place.project.json", &project),
+                (
+                    "src/client/Main.client.luau",
+                    "local Listener = workspace.CurrentCamera:FindFirstChild('AudioListener')\n\
+                     if Listener then print('listener', Listener.Wire.Name, Listener.Wire.TargetInstance:GetFullName()) else print('no listener') end\n\
+                     print('read', pcall(function() return game:GetService('SoundService').DefaultListenerLocation end))",
+                ),
+            ],
+        );
+        let file = root.join("place.project.json").to_string_lossy().into_owned();
+        let (summary, lines) = run_words(&["--rojo", &file, "--seconds", "0.3", "--run-context", "loopback"]);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(summary["status"], "ok", "{lines:?}");
+        assert_eq!(lines.iter().filter(|line| *line == wanted).count(), 1, "{location}: {lines:?}");
+        assert!(
+            lines.iter().any(|line| line == "client print: read false The current thread cannot read 'DefaultListenerLocation' (lacking capability PluginOrOpenCloud)"),
+            "{location}: {lines:?}"
+        );
+    }
+}

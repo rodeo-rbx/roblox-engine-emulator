@@ -855,6 +855,9 @@ const PROPERTY_SUPPLEMENT: &[(&str, &str, &str, &str, bool, bool)] = &[
     ("Players", "BanningEnabled", "boolean", "bool", true, true),
     ("Players", "UseStrafingAnimations", "boolean", "bool", true, true),
     ("StarterPlayer", "CreateDefaultPlayerModule", "boolean", "bool", true, true),
+    // (a place's choice of where a playing client listens, which a game script may not read: services/listener.rs, measured
+    // Studio 0.748)
+    ("SoundService", "DefaultListenerLocation", "EnumItem", "ListenerLocation", true, true),
     ("Model", "LevelOfDetail", "EnumItem", "ModelLevelOfDetail", true, true),
     // Player members rbx-dom 700 lacks that a game script reads (data/reflection-security.json's types and permits; values and writes
     // measured in Roblox 0.747, a client's and a server's player: tools/parity/probes/player_members.luau), GuiService's
