@@ -2496,6 +2496,12 @@ fn install_remotes_and_http(behaviors: &mut Behaviors, reflection: &Reflection) 
                 }));
             }
         }
+        // A run has no secrets, as a place with none set (measured, Studio 0.748, a playing server and client and the edit DataModel
+        // alike, 2026-12-01): every key raises, the empty one and a number's text too, so a game that reads one in pcall goes on
+        // without it; nil raises "Argument 1 missing or nil" ([`strings`])
+        if let Some(n) = name(reflection, "GetSecret") {
+            behaviors.add_method(http, n, strings(FIRST, method(|_, _, _, _| raise("Can't find secret with given key"))));
+        }
         if let Some(n) = name(reflection, "UrlEncode") {
             behaviors.add_method(http, n, strings(FIRST, method(|lua, _, _, args| {
                 let text = args.string(1).map(|s| s.as_bytes().to_vec()).unwrap_or_default();
