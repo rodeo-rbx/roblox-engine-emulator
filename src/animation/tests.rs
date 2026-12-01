@@ -885,6 +885,56 @@ fn pinned_animation_ids_load_the_assets_latest_version() {
     assert!(!lines.iter().any(|line| line.contains("Failed to load animation 4848") || line.contains("Failed to load animation  rbxassetid")), "{lines:?}");
 }
 
+/// An Animator outside the DataModel reads no id (measured, Studio 0.748, a playing client and a server alike, 2026-12-01): one
+/// no client can read loads a track of no length that plays, with no warning, under no parent or under a Humanoid or an
+/// AnimationController in a parentless model or one taken out of the Workspace, and the track still plays once its Animator is
+/// moved in; the same id raises from an Animator in the DataModel, under any service
+#[test]
+fn an_animator_outside_the_data_model_reads_no_id() {
+    let (lua, engine) = start("play");
+    let lines = run(
+        &lua,
+        &engine,
+        r#"
+        local function holder(Class, Parent)
+            local Model = Instance.new("Model")
+            local Holder = Instance.new(Class)
+            Holder.Parent = Model
+            Model.Parent = Parent
+            return Holder
+        end
+        local function load(Parent, Id)
+            local Animator = Instance.new("Animator")
+            Animator.Parent = Parent
+            local Animation = Instance.new("Animation")
+            Animation.AnimationId = Id
+            return pcall(Animator.LoadAnimation, Animator, Animation)
+        end
+        local TakenOut = holder("AnimationController", workspace)
+        TakenOut.Parent.Parent = nil
+        for _, Parent in { false, holder("Humanoid", nil), holder("AnimationController", nil), TakenOut } do
+            for _, Id in { "SoundId", "4848" } do
+                local Ok, Track = load(Parent or nil, Id)
+                assert(Ok and typeof(Track) == "Instance" and Track.ClassName == "AnimationTrack" and Track.Length == 0, `{Id}: {Track}`)
+                assert(pcall(Track.Play, Track), Id)
+            end
+        end
+        for _, Parent in { holder("Humanoid", workspace), holder("AnimationController", workspace), holder("AnimationController", game:GetService("ReplicatedStorage")) } do
+            local Ok, Message = load(Parent, "SoundId")
+            assert(not Ok and Message == "Invalid animation id '<error: unknown AssetId protocol>': ", Message)
+        end
+        local Animator = Instance.new("Animator")
+        local Animation = Instance.new("Animation")
+        Animation.AnimationId = "SoundId"
+        local Track = Animator:LoadAnimation(Animation)
+        Animator.Parent = holder("AnimationController", workspace)
+        assert(pcall(Track.Play, Track), "moved in")
+        "#,
+        0.5,
+    );
+    assert!(!lines.iter().any(|line| line.contains("Failed to load animation")), "{lines:?}");
+}
+
 /// `Describe(Sequence)`: a KeyframeSequence's tree as text (classes, names, nesting, the values a
 /// clip reads), for comparing copies.
 const DESCRIBE: &str = r#"
