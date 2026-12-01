@@ -2381,6 +2381,39 @@ fn typed_text_and_a_fading_glow_are_recorded() {
     assert_eq!(faded.len(), 1, "{}", playback["actions"]);
 }
 
+/// A button's and a text box's text are followed as a label's is: a button's new text and colour after a press, a box's
+/// typed text, each recorded as a set (they were kept only as the scene first held them).
+#[test]
+fn a_buttons_and_a_text_boxs_new_text_is_recorded() {
+    let (playback, _, _, _) = record(
+        r#"
+        local Gui = Instance.new("BillboardGui")
+        Gui.Name = "Sign"
+        local Button = Instance.new("TextButton")
+        Button.Name = "Fire"
+        Button.Text = "Press"
+        Button.Parent = Gui
+        local Box = Instance.new("TextBox")
+        Box.Name = "Name"
+        Box.Text = ""
+        Box.Parent = Gui
+        Gui.Parent = workspace
+        task.delay(0.1, function()
+            Button.Text = "Pressed!"
+            Button.TextColor3 = Color3.new(1, 0, 0)
+            Box.Text = "Bea"
+        end)
+        "#,
+        12,
+    );
+    let pressed = find(&playback["actions"], |a| a["target"] == "Sign.Fire" && a["set"]["Text"] == "Pressed!");
+    assert_eq!(pressed.len(), 1, "{}", playback["actions"]);
+    let coloured = find(&playback["actions"], |a| a["target"] == "Sign.Fire" && a["set"]["TextColor3"].is_array());
+    assert_eq!(coloured.len(), 1, "{}", playback["actions"]);
+    let typed = find(&playback["actions"], |a| a["target"] == "Sign.Name" && a["set"]["Text"] == "Bea");
+    assert_eq!(typed.len(), 1, "{}", playback["actions"]);
+}
+
 /// Clones keep their template's UniqueId; the scene gives a repeated one a replacement made from it
 /// (rbx-dom would draw a random one), so recording the same run twice writes the same bytes.
 #[test]

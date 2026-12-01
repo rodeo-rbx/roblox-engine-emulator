@@ -200,6 +200,15 @@ const VISUAL: &[(&str, &[(&str, Track)])] = {
             ("Text", Plain), ("TextColor3", Plain), ("TextTransparency", Plain), ("TextSize", Plain), ("TextStrokeColor3", Plain), ("TextStrokeTransparency", Plain),
             ("MaxVisibleGraphemes", Plain),
         ]),
+        // (a button's and a text box's text are drawn as a label's: a client shows a new one)
+        ("TextButton", &[
+            ("Text", Plain), ("TextColor3", Plain), ("TextTransparency", Plain), ("TextSize", Plain), ("TextStrokeColor3", Plain), ("TextStrokeTransparency", Plain),
+            ("MaxVisibleGraphemes", Plain),
+        ]),
+        ("TextBox", &[
+            ("Text", Plain), ("TextColor3", Plain), ("TextTransparency", Plain), ("TextSize", Plain), ("TextStrokeColor3", Plain), ("TextStrokeTransparency", Plain),
+            ("MaxVisibleGraphemes", Plain),
+        ]),
         ("UIStroke", &[("Enabled", Plain), ("Color", Plain), ("Transparency", Plain), ("Thickness", Plain)]),
         ("UIShadow", &[("Color", Plain), ("Transparency", Plain)]),
         ("UIGradient", &[("Enabled", Plain), ("Color", Plain), ("Transparency", Plain), ("Rotation", Plain), ("Offset", Plain)]),
