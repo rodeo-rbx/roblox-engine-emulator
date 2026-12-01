@@ -290,6 +290,20 @@ Play runs accept `--physics on|off`. The default is off. Set `R_ENGINE_PHYSICS=1
   r-engine run --harness tests/Server.luau --rojo default.project.json --run-context server --seconds 5
   ```
 
+- **Place file:** `--place-file <file.rbxl|.rbxlx|.rbx>` loads a place file as the run's place, as a server opens it, instead of
+  `--roots` or `--rojo` (either with it is refused; `--mount` / `--instance` still apply, after it). Each top-level instance is
+  the service of its class, which takes the file's values for it (Lighting's, `Players.CharacterAutoLoads`, the Workspace's) and
+  holds what the file holds below it; the Workspace's Camera and Terrain and StarterPlayer's script folders are the engine's own,
+  given the file's values, not second copies; references across the file resolve. A file whose top-level instances are not services
+  is a model file, which `--mount` takes. Works for `run`, `record` and through `--service`. A loopback run with no `--harness`
+  boots the place from its own scripts, so a place any Rojo builds (with whatever its project file uses) runs as a play session:
+
+  ```sh
+  rojo build fixtures/inventory.project.json -o out/inventory.rbxl
+  r-engine run --place-file out/inventory.rbxl --run-context loopback --seconds 5
+  r-engine record --place-file out/inventory.rbxl --run-context loopback --seconds 5 --out out/inventory
+  ```
+
   A roblox-ts-shaped `default.project.json` it mounts:
 
   ```json

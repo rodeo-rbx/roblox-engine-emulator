@@ -1328,6 +1328,76 @@ impl ModelPlan {
         result
     }
 
+    /// Makes a place file's instances in an engine that has some of them already ([`crate::project::load_place`]): root `k` is
+    /// `roots[k]` when given (the service of its class, which keeps its class, name and identity and takes the root's values as
+    /// [`ModelPlan::merge_root_into`] gives them; with none, the root and what is below it are made in no parent), and below an
+    /// instance that was there, a node of the name and class of a child the engine made already (the Workspace's Camera and
+    /// Terrain, StarterPlayer's script folders, TextChatService's configurations) is that child, which takes the node's values the
+    /// same way; each child stands for one node. The rest are made as [`ModelPlan::instantiate`] makes them, below the instance of
+    /// their node's parent, every reference across the plan resolved. Returns how many instances were made.
+    pub fn instantiate_over(&self, engine: &Engine, roots: &[Option<InstanceId>]) -> usize {
+        let reflection = &engine.reflection;
+        let mut texts = Texts::default();
+        let mut ids: Vec<InstanceId> = Vec::with_capacity(self.nodes.len());
+        let mut there = vec![false; self.nodes.len()];
+        let mut taken: rustc_hash::FxHashSet<InstanceId> = Default::default();
+        let mut made = 0;
+        let mut root = 0;
+        {
+            let mut state = engine.state.borrow_mut();
+            for (index, node) in self.nodes.iter().enumerate() {
+                let found = match node.parent() {
+                    None => {
+                        root += 1;
+                        roots.get(root - 1).copied().flatten()
+                    }
+                    Some(parent) if there[parent as usize] => {
+                        let name = self.bytes(node.name);
+                        state.dom.children_of(ids[parent as usize]).iter().copied().find(|&child| {
+                            let instance = state.dom.at(child);
+                            instance.class == node.class && instance.name.as_bytes() == name && !taken.contains(&child)
+                        })
+                    }
+                    Some(_) => None,
+                };
+                let id = match found {
+                    Some(id) => {
+                        there[index] = true;
+                        taken.insert(id);
+                        id
+                    }
+                    None => {
+                        let name = texts.get(self, node.name);
+                        let id = core::create_named_str(&mut state, reflection, node.class, name);
+                        if let Some(parent) = node.parent() {
+                            state.dom.attach(id, ids[parent as usize]);
+                        }
+                        made += 1;
+                        id
+                    }
+                };
+                ids.push(id);
+            }
+        }
+        for warning in &self.warnings {
+            engine.warn(warning.clone());
+        }
+        let mut state = engine.state.borrow_mut();
+        let resolve = |target: u32| ids[target as usize];
+        for (index, &id) in ids.iter().enumerate() {
+            if there[index] {
+                // (a place file gives an instance its Attributes and Tags as properties: they replace the engine's)
+                self.merge_node_into(&mut state, reflection, &mut texts, index as u32, id, Given { attributes: true, tags: true }, Some(&resolve));
+            } else {
+                fill(&mut state, reflection, self, index as u32, id, &mut texts, None, resolve);
+                if self.holds_rojo_ref(index) {
+                    crate::project::note_rojo_ref(&mut state, id);
+                }
+            }
+        }
+        made
+    }
+
     /// Gives `target` the values of the plan's one root: its properties over the target's (one the root lacks is kept), its
     /// attributes and tags when it has any, its Source in memory, and the values the engine doesn't model over the target's.
     /// The target keeps its class, name, children and identity, and no event fires: what a Rojo meta file or project node sets
@@ -1336,15 +1406,25 @@ impl ModelPlan {
     pub fn merge_root_into(&self, state: &mut State, reflection: &Reflection, target: InstanceId, given: Given) {
         debug_assert_eq!(self.root_count(), 1);
         let mut texts = Texts::default();
-        if self.holds_rojo_ref(0) {
+        self.merge_node_into(state, reflection, &mut texts, 0, target, given, None);
+    }
+
+    /// [`ModelPlan::merge_root_into`] of node `index`; `resolve` gives the instance standing for a node the node references
+    /// (without it, its references are left out, as a meta file's plan has none to give).
+    #[allow(clippy::too_many_arguments)]
+    fn merge_node_into(&self, state: &mut State, reflection: &Reflection, texts: &mut Texts, index: u32, target: InstanceId, given: Given, resolve: Option<&dyn Fn(u32) -> InstanceId>) {
+        if self.holds_rojo_ref(index as usize) {
             crate::project::note_rojo_ref(state, target);
         }
-        let node = &self.nodes[0];
+        let node = &self.nodes[index as usize];
         let extra = self.extra(node).copied().unwrap_or_default();
         let values: Vec<(NameId, Value)> = self.props[node.props.range()]
             .iter()
-            .filter(|prop| prop.value & NODE_REF == 0 && prop.name != K::Name as NameId)
-            .map(|prop| (prop.name, self.value(reflection, &mut texts, prop.value)))
+            .filter(|prop| (prop.value & NODE_REF == 0 || resolve.is_some()) && prop.name != K::Name as NameId)
+            .map(|prop| match resolve {
+                Some(resolve) if prop.value & NODE_REF != 0 => (prop.name, made_or_nil(resolve(prop.value & !NODE_REF))),
+                _ => (prop.name, self.value(reflection, texts, prop.value)),
+            })
             .collect();
         let class = state.dom.at(target).class;
         for (name, value) in values {
@@ -1355,7 +1435,7 @@ impl ModelPlan {
         let attributes: Vec<(Str, Value)> = self.attributes[extra.attributes.range()]
             .iter()
             .filter_map(|attribute| match attribute.get() {
-                Some(PlanAttribute::Value(value)) => Some((texts.get(self, attribute.name), plan_value(self, reflection, &mut texts, &value))),
+                Some(PlanAttribute::Value(value)) => Some((texts.get(self, attribute.name), plan_value(self, reflection, texts, &value))),
                 _ => None,
             })
             .collect();

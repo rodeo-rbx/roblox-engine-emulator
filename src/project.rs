@@ -5318,6 +5318,42 @@ pub fn load_snapshot(engine: &Engine, path: &Path, parent: InstanceId) -> Result
     Ok(result)
 }
 
+/// Loads a place file (`--place-file`: `.rbxl`, `.rbxlx`, or a Roblox archive holding one) as the run's place, as a server
+/// opens it: each top-level instance is the DataModel's service of its class, which takes the file's values for it (Lighting's,
+/// Players.CharacterAutoLoads, the Workspace's) and holds what the file holds below it; an instance the engine made already in
+/// a service (the Workspace's Camera and Terrain, StarterPlayer's script folders) takes the values of the file's of its name and
+/// class instead of getting a second; references across the whole file resolve (an ObjectValue in ReplicatedStorage to a part
+/// in the Workspace, Workspace.CurrentCamera). The values are the file's, not quantized as a client receives them. A top-level
+/// instance that is no service refuses the file (a model file, which `--mount` takes). Returns how many instances were made.
+pub fn load_place(engine: &Engine, path: &Path) -> Result<usize, String> {
+    crate::files::note(path);
+    let bytes = std::fs::read(path).map_err(|error| format!("--place-file {}: {error}", path.display()))?;
+    let (dom, notes) = decode_model(&bytes).map_err(|error| format!("--place-file {}: {error}", path.display()))?;
+    warn_notes(engine, &path.to_string_lossy(), &notes);
+    let tops = dom.root().children();
+    for &top in tops {
+        let instance = dom.get_by_ref(top).unwrap();
+        if !engine.reflection.class_id(instance.class.as_str()).is_some_and(|class| engine.reflection.class(class).service) {
+            return Err(format!(
+                "--place-file {}: its top-level {} ({}) is no service, so it is a model file, not a place (--mount Service/Name=<file> mounts a model)",
+                path.display(),
+                instance.name,
+                instance.class
+            ));
+        }
+    }
+    let game = engine.world().game;
+    let services: Vec<Option<InstanceId>> = tops
+        .iter()
+        .map(|&top| {
+            let class = dom.get_by_ref(top).unwrap().class.as_str();
+            services::get_service(engine, game, class).inspect_err(|_| engine.warn(format!("{}: the place's {class} is no service this engine makes; not loaded", path.display()))).ok()
+        })
+        .collect();
+    let plan = ModelPlan::new(&engine.reflection, &dom, tops);
+    Ok(plan.instantiate_over(engine, &services))
+}
+
 /// Deserializes a model file into detached instances, with rotations as a client receives them.
 pub fn load_model(engine: &Engine, path: &Path) -> Result<Vec<InstanceId>, String> {
     crate::files::note(path);

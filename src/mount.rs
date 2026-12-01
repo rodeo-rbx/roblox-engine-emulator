@@ -37,6 +37,9 @@ pub struct ProjectSpec {
     /// data roots, the Studio names and the explicit mounts. It comes without roots; its folder stands for the place's
     /// root ([`ProjectSpec::place_roots`]).
     pub rojo: Option<crate::rojo::Tree>,
+    /// A place file (`--place-file`, [`project::load_place`]) loaded where the roots mount: its services' values and contents,
+    /// as a server opens the place. It comes without roots or a Rojo project file.
+    pub place: Option<String>,
 }
 
 impl ProjectSpec {
@@ -217,6 +220,13 @@ pub(crate) fn begin_project_with_prescan(
             }
         }
         mounting.phase(engine, &format!("mount {}", tree.file.display()));
+    }
+    if let Some(place) = &spec.place {
+        if let Err(error) = project::load_place(engine, std::path::Path::new(place)) {
+            project::end_root_listings(engine);
+            return Err(error);
+        }
+        mounting.phase(engine, &format!("place {place}"));
     }
     prescan.mount_data(engine, &place_roots);
     project::end_root_listings(engine);
