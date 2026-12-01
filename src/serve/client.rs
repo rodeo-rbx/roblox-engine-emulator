@@ -125,12 +125,12 @@ pub fn named_project(mut args: Vec<String>) -> Vec<String> {
         // repeated `--roots` keeps its last value. Arguments that do not parse go to the service as they are, which
         // reports the error.
         let Ok(parsed) = launch::parse(&args) else { return args };
-        standalone_without_project = parsed.project.is_none() && parsed.roots.is_empty() && parsed.rojo.is_none();
+        standalone_without_project = parsed.project.is_none() && parsed.roots.is_empty() && parsed.rojo.is_none() && parsed.place_file.is_none();
     }
     // The mounts-only check looks at the argument words only, so an empty `--roots` value counts as a project. A Rojo
     // project file names the project's folder itself (its own folder), as the client's absolute path.
     let has = |key: &str| args.iter().any(|arg| arg == key);
-    let host_mounts_without_project = !has("--project") && !has("--roots") && !has("--rojo") && (has("--mount") || has("--instance"));
+    let host_mounts_without_project = !has("--project") && !has("--roots") && !has("--rojo") && !has("--place-file") && (has("--mount") || has("--instance"));
     if standalone_without_project || host_mounts_without_project {
         if let Ok(dir) = std::env::current_dir() {
             args.push("--project".into());
@@ -150,7 +150,7 @@ pub fn absolute_paths(args: &[String]) -> Vec<String> {
         result.push(args[index].clone());
         let Some(value) = args.get(index + 1) else { break };
         let converted = match key {
-            "--harness" | "--out" | "--dir" | "--dump-scene" | "--project" | "--snapshot" | "--snapshot-dir" | "--repo" | "--rojo" => Some(absolute(value)),
+            "--harness" | "--out" | "--dir" | "--dump-scene" | "--project" | "--snapshot" | "--snapshot-dir" | "--repo" | "--rojo" | "--place-file" => Some(absolute(value)),
             // the service runs in another folder, so a standalone client's relative file name must name the client's file;
             // a host keeps forwarding it unchanged
             "--frame-times" if crate::is_standalone_binary() => Some(absolute(value)),

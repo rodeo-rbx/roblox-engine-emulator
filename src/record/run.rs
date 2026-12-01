@@ -823,6 +823,7 @@ pub(crate) fn start(args: &RecordArgs, host: &Host, listings: bool) -> Result<(E
         mounts: prepared.mounts.clone(),
         model_assets: args.model_assets.clone(),
         rojo: prepared.rojo.clone(),
+        place: prepared.place_file.clone(),
     };
     if options.run_context == crate::RunContext::Loopback {
         return start_loopback(args, host, &options, &spec, prefetch, listings).map(|emulator| (emulator, history));
@@ -1133,7 +1134,7 @@ pub fn warm(args: &[String], host: &Host) -> Result<Json, String> {
     let (bundles, bundles_read) = project::model_assets::warm(&host.repo, &prepared.place_roots(), &model_assets, &engine.reflection);
     #[cfg(not(feature = "bundles"))]
     let (bundles, bundles_read) = (0, 0);
-    let spec = mount::ProjectSpec { roots: prepared.roots.clone(), snapshots: engine_args.snapshots.clone(), snapshot_dir: prepared.snapshot_dir.clone(), mounts: prepared.mounts.clone(), model_assets, rojo: prepared.rojo.clone() };
+    let spec = mount::ProjectSpec { roots: prepared.roots.clone(), snapshots: engine_args.snapshots.clone(), snapshot_dir: prepared.snapshot_dir.clone(), mounts: prepared.mounts.clone(), model_assets, rojo: prepared.rojo.clone(), place: prepared.place_file.clone() };
     let emulator = Emulator::start(engine, &spec)?;
     #[cfg(feature = "bundles")]
     project::model_assets::stop(&emulator.engine);

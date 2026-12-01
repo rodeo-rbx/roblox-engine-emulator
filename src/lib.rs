@@ -103,6 +103,8 @@ mod script_start_tests;
 #[cfg(test)]
 mod rojo_tests;
 #[cfg(test)]
+mod place_file_tests;
+#[cfg(test)]
 mod unemulated_tests;
 #[cfg(test)]
 mod luau_profile_tests;
